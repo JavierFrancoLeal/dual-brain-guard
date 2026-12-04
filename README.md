@@ -11,6 +11,8 @@
 > 🧠 **Multi-LLM Pairing Guide:** [How to Pair Two Opposite LLMs (Field-Tested & Benchmark Predictions)](./docs/TANDEM_PAIRING_GUIDE.md)  
 > 📊 **Empirical Study & ROI (`2.80B` Tokens):** [Dual-Brain Hall of Fame & 7.3× Offload ROI Study](./docs/EMPIRICAL_HALL_OF_FAME_AND_ROI.md) (`node src/roi-simulator.mjs`)
 
+[Pairing Codex with DeepSeek Harness](./docs/CODEX_DEEPSEEK_GUIDE.md) · [Contribution guidelines](./CONTRIBUTING.md)
+
 ![Dual-Brain Guard Terminal Demo](./assets/demo-terminal.svg)
 
 ---
