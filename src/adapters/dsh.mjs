@@ -22,7 +22,10 @@ function getState(agent) {
 }
 
 function isSubagent(agent) {
-  const header = agent?.session?.header;
+  const header =
+    agent?.session?.header ||
+    agent?.sessionData?.header ||
+    agent?.session?.data?.header;
   return header?.origin === "subagent" || header?.parentSession !== undefined;
 }
 
