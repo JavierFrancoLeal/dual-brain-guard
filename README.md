@@ -55,9 +55,10 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git push origin main"}}' | no
 ### Use the Universal OpenAI-Compatible Second-Brain Auditor (`dual-brain-audit`)
 Pipe any `git diff` to an independent model family (zero external dependencies; enforces HTTPS or strict localhost):
 ```bash
-git diff | npx --yes @franco/dual-brain-guard dual-brain-audit --provider deepseek
+# Installed globally or locally (`npm i -g @franco/dual-brain-guard`):
+git diff | dual-brain-audit --provider deepseek
 # Supported presets: openai, grok, deepseek, qwen, kimi, glm, openrouter, ollama
-# Or any custom endpoint:
+# Or run directly from a local checkout (zero npm dependencies, offline-safe launcher):
 git diff | node src/auditors/openai-compatible.mjs --base-url https://api.x.ai/v1 --api-key-env XAI_API_KEY --model grok-3
 ```
 Any `VERDICT: BLOCK` response keeps the commit/push gate closed until fixed.

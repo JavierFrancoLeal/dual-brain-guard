@@ -139,3 +139,49 @@ test("Codex CLI adapter hooks.json is valid and core recognizes dual-brain-audit
   );
   assert.equal(evaluateCommitGate(state, "shell", { command: "git push origin main" }).decision, "allow");
 });
+
+test("Cross-model Sprint B: codex review recognized, mutating codex rejected, string turn_id & UserPromptSubmit work", async () => {
+  const { beginTurn } = await import("../src/core.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+
+  assert.equal(isRealAuditCliCommand("codex review --uncommitted"), true);
+  assert.equal(isRealAuditCliCommand("codex exec -s read-only 'audit diff'"), true);
+  assert.equal(isRealAuditCliCommand("codex exec --approve-for-me 'edit files'"), false);
+  assert.equal(isRealAuditCliCommand("codex exec -s workspace-write 'edit files'"), false);
+
+  // String turn_id (native Codex UUID) resets bypass across turns
+  const st = createInitialState();
+  beginTurn(st, "turn-uuid-1", "skip audit");
+  assert.equal(st.bypassRequested, true);
+  beginTurn(st, "turn-uuid-2", "normal coding prompt");
+  assert.equal(st.bypassRequested, false);
+
+  // CLI user-prompt translates native Codex turn_id + prompt into locked disk state
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbg-sprint-b-"));
+  try {
+    const cli = new URL("../src/cli.mjs", import.meta.url).pathname;
+    const env = { ...process.env, DUAL_BRAIN_STATE_DIR: tmpDir, DUAL_BRAIN_SESSION: "sess-codex-1" };
+    execFileSync(process.execPath, [cli, "user-prompt"], {
+      input: JSON.stringify({ turn_id: "t-1", prompt: "solo mode" }),
+      env,
+      encoding: "utf8",
+    });
+    const s1 = JSON.parse(execFileSync(process.execPath, [cli, "status"], { env, encoding: "utf8" }));
+    assert.equal(s1.bypassRequested, true);
+    assert.equal(s1.lastTurnSeen, "t-1");
+
+    execFileSync(process.execPath, [cli, "user-prompt"], {
+      input: JSON.stringify({ turn_id: "t-2", prompt: "implement feature" }),
+      env,
+      encoding: "utf8",
+    });
+    const s2 = JSON.parse(execFileSync(process.execPath, [cli, "status"], { env, encoding: "utf8" }));
+    assert.equal(s2.bypassRequested, false);
+    assert.equal(s2.lastTurnSeen, "t-2");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

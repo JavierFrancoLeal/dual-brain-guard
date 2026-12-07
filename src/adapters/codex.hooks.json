@@ -1,12 +1,22 @@
 {
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dual-brain-guard user-prompt"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash|shell",
         "hooks": [
           {
             "type": "command",
-            "command": "npx --yes @franco/dual-brain-guard pre-tool"
+            "command": "dual-brain-guard pre-tool"
           }
         ]
       }
@@ -17,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx --yes @franco/dual-brain-guard post-tool"
+            "command": "dual-brain-guard post-tool"
           }
         ]
       }
@@ -27,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx --yes @franco/dual-brain-guard stop"
+            "command": "dual-brain-guard stop"
           }
         ]
       }

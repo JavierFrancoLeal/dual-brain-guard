@@ -1,23 +1,27 @@
 #!/usr/bin/env node
 /**
- * Dual-Brain Guard — Zero-Dependency Stdio MCP Server (Advisory State & Check Interface)
+ * Dual-Brain Guard — Zero-Dependency Stdio MCP Server (Shared Disk State & Check Interface)
  * Exposes 4 tools to any MCP-compatible host (Claude Code, Cursor, Gemini CLI, Antigravity, DSH):
  *   - dual_brain_status
  *   - dual_brain_record_mutation
  *   - dual_brain_record_audit
  *   - dual_brain_check_commit
- * Note: MCP tools are advisory; use the CLI hook adapters or DSH host adapter for mechanical interception.
+ * Shares the locked on-disk session state with the CLI hook runner so MCP audits and CLI hooks stay in sync.
  */
 import readline from "node:readline";
 import {
-  createInitialState,
   evaluateCommitGate,
   evaluateStopGate,
   recordAudit,
   recordMutation,
 } from "./core.mjs";
+import { getStatePath, loadState, updateStateLocked } from "./state-store.mjs";
 
-const state = createInitialState();
+// Keep MCP advisory state isolated from mechanical CLI hook state by default so an untrusted agent
+// cannot self-approve CLI commit gates via MCP. Sharing requires explicit trusted host opt-in.
+const TRUSTED_SHARED = process.env.DUAL_BRAIN_TRUSTED_AUDITOR === "1";
+const SESSION_ID = process.env.DUAL_BRAIN_SESSION || process.cwd();
+const STATE_FILE = getStatePath(SESSION_ID, TRUSTED_SHARED ? "session" : "mcp-advisory");
 
 const TOOLS = [
   {
@@ -73,7 +77,7 @@ function handleRequest(req) {
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "dual-brain-guard", version: "1.1.1" },
+        serverInfo: { name: "dual-brain-guard", version: "1.2.1" },
       },
     });
   }
@@ -86,14 +90,20 @@ function handleRequest(req) {
     const args = params?.arguments || {};
     let payload;
     if (name === "dual_brain_status") {
-      payload = { ...state, stopGatePreview: evaluateStopGate({ ...state }) };
+      const state = loadState(STATE_FILE);
+      payload = { ...state, stateFile: STATE_FILE, stopGatePreview: evaluateStopGate({ ...state }) };
     } else if (name === "dual_brain_record_mutation") {
-      recordMutation(state, args.summary || "mutation");
+      const { state } = updateStateLocked(STATE_FILE, (st) => {
+        recordMutation(st, args.summary || "mutation");
+      });
       payload = { recorded: true, lastMutationSeq: state.lastMutationSeq };
     } else if (name === "dual_brain_record_audit") {
-      recordAudit(state, args.auditor || "second-brain", { failed: args.passed === false });
+      const { state } = updateStateLocked(STATE_FILE, (st) => {
+        recordAudit(st, args.auditor || "second-brain", { failed: args.passed === false });
+      });
       payload = { recorded: true, lastAuditSeq: state.lastAuditSeq, auditFailedCount: state.auditFailedCount };
     } else if (name === "dual_brain_check_commit") {
+      const state = loadState(STATE_FILE);
       payload = evaluateCommitGate(state, "bash", { command: args.command || "" });
     } else {
       return send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } });
