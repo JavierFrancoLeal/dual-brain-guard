@@ -159,7 +159,7 @@ test("6. Stdio MCP server responds to initialize, tools/list, and enforces commi
   await new Promise((resolve) => child.on("close", resolve));
   assert.equal(responses.length, 6);
   assert.equal(responses[0].result.serverInfo.name, "dual-brain-guard");
-  assert.equal(responses[1].result.tools.length, 4);
+  assert.equal(responses[1].result.tools.length, 5);
   const blocked = JSON.parse(responses[3].result.content[0].text);
   assert.equal(blocked.decision, "block");
   const allowed = JSON.parse(responses[5].result.content[0].text);

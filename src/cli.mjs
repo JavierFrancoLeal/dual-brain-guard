@@ -9,10 +9,13 @@
  *   dual-brain-guard post-tool   (reads hook JSON on stdin; records mutations & second-brain audits)
  *   dual-brain-guard stop        (reads hook JSON on stdin; exits 2 to block unaudited turn completion)
  *   dual-brain-guard audit-ok --auditor <name>   (manually record an external audit pass)
+ *   dual-brain-guard doctor [--repo <dir>] [--json]  (detect installed CLIs, anti-recursion & 3-stratum commands)
+ *   dual-brain-guard init [--pair <a+b>] [--repo <dir>] [--apply] [--force] [--json]  (safe dry-run/apply repo setup)
  *   dual-brain-guard status      (prints current session state JSON)
  *   dual-brain-guard reset       (clears session state)
  */
 import fs from "node:fs";
+import path from "node:path";
 import {
   beginTurn,
   classifyToolOutcome,
@@ -20,6 +23,7 @@ import {
   evaluateStopGate,
   recordAudit,
 } from "./core.mjs";
+import { formatDoctorReport, runDoctor, runInit } from "./doctor.mjs";
 import { getStatePath, loadState, updateStateLocked } from "./state-store.mjs";
 
 function readStdinJson() {
@@ -61,6 +65,60 @@ const sessionId =
   process.cwd();
 
 const stateFile = getStatePath(sessionId);
+
+function getFlagValue(argv, flag) {
+  const idx = argv.indexOf(flag);
+  if (idx !== -1) {
+    if (idx + 1 >= argv.length || !argv[idx + 1].trim() || argv[idx + 1].startsWith("-")) {
+      process.stderr.write(`Error: ${flag} requires a non-empty value.\n`);
+      process.exit(1);
+    }
+    return argv[idx + 1];
+  }
+  const eq = argv.find((a) => a.startsWith(`${flag}=`));
+  if (eq) {
+    const val = eq.slice(flag.length + 1);
+    if (!val) {
+      process.stderr.write(`Error: ${flag} requires a non-empty value.\n`);
+      process.exit(1);
+    }
+    return val;
+  }
+  return null;
+}
+
+if (cmd === "doctor") {
+  const repoDir = path.resolve(getFlagValue(args, "--repo") || process.cwd());
+  const asJson = args.includes("--json");
+  const report = runDoctor({ cwd: repoDir });
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    process.stdout.write(formatDoctorReport(report));
+  }
+  process.exit(0);
+}
+
+if (cmd === "init") {
+  const repoDir = path.resolve(getFlagValue(args, "--repo") || process.cwd());
+  const pair = getFlagValue(args, "--pair");
+  const apply = args.includes("--apply");
+  const force = args.includes("--force");
+  const asJson = args.includes("--json");
+  const result = runInit({ cwd: repoDir, pair, apply, force });
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(`Dual-Brain Guard Init (${result.applied ? "APPLIED" : "DRY-RUN"}) — pair: ${result.pair}`);
+    for (const a of result.actions) {
+      console.log(`  - ${a.status}: ${a.file}`);
+    }
+    if (!result.applied) {
+      console.log("\nRe-run with --apply to write these files.");
+    }
+  }
+  process.exit(0);
+}
 
 if (cmd === "reset") {
   try {
@@ -154,5 +212,7 @@ if (cmd === "stop") {
   process.exit(0);
 }
 
-console.error(`Unknown command: ${cmd}. Use: user-prompt | pre-tool | post-tool | stop | audit-ok | status | reset`);
+console.error(
+  `Unknown command: ${cmd}. Use: user-prompt | pre-tool | post-tool | stop | audit-ok | doctor | init | status | reset`,
+);
 process.exit(1);

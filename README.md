@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
 **Harness-agnostic mechanical Dual-Brain cross-audit guard for AI coding agents.**  
-*By [Javier Franco](https://github.com/JavierFrancoLeal) · `v1.2.0` · Zero External Dependencies · Apache-2.0*
+*By [Javier Franco](https://github.com/JavierFrancoLeal) · `v1.3.0` · Zero External Dependencies · Apache-2.0*
 
 > **Prompt-only review rules get skipped.** Dual-Brain Guard mechanically blocks `git commit`, `git push`, destructive git operations, and unaudited turn completion until an independent second brain audits the real diff *after* your last edit.  
 > 📖 **Read the field-notes essay:** [Why Single-Agent Code Reviews Fail](./docs/ESSAY_WHY_SINGLE_AGENT_REVIEWS_FAIL.md)  
@@ -44,7 +44,20 @@
 git clone https://github.com/JavierFrancoLeal/dual-brain-guard.git
 cd dual-brain-guard
 npm test
+
+# 5-second onboarding: detect installed CLIs (codex, claude, dsh, gemini, grok),
+# check anti-recursion & lightweight headless flags, and print 3-stratum audit commands:
+node src/cli.mjs doctor
+
+# Preview repo setup (.dsh/pair.json + idempotent AGENTS.md anti-recursion guard):
+node src/cli.mjs init
+# Apply setup:
+node src/cli.mjs init --apply
 ```
+
+### Declarative CLI Adapters vs. Single Shared MCP Server
+- **CLI adapters (`src/providers.mjs`):** adding a new LLM CLI (`codex`, `claude`, `dsh`, `gemini`, `grok`, etc.) takes ~25 declarative lines (read-only flags, lightweight/no-plugin flags such as `--ignore-user-config` / `--strict-mcp-config`, and 3 capability strata: `reflex` / `standard` / `frontier`).
+- **One shared MCP server (`src/mcp-server.mjs`):** no per-provider MCP adapters needed — every MCP-capable host (Antigravity, Claude Code, Codex, Cursor, Windsurf) connects to the same stdio server (`dual_brain_status`, `dual_brain_record_mutation`, `dual_brain_record_audit`, `dual_brain_check_commit`, `dual_brain_doctor`).
 
 ### Use as a Hook Runner (Claude Code / Gemini CLI / Antigravity)
 Copy [`src/adapters/claude-code.hooks.json`](./src/adapters/claude-code.hooks.json) or [`src/adapters/gemini-cli.hooks.json`](./src/adapters/gemini-cli.hooks.json) into your settings, or run directly:

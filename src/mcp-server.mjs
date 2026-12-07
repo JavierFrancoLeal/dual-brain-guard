@@ -9,12 +9,14 @@
  * Shares the locked on-disk session state with the CLI hook runner so MCP audits and CLI hooks stay in sync.
  */
 import readline from "node:readline";
+import path from "node:path";
 import {
   evaluateCommitGate,
   evaluateStopGate,
   recordAudit,
   recordMutation,
 } from "./core.mjs";
+import { runDoctor } from "./doctor.mjs";
 import { getStatePath, loadState, updateStateLocked } from "./state-store.mjs";
 
 // Keep MCP advisory state isolated from mechanical CLI hook state by default so an untrusted agent
@@ -59,6 +61,16 @@ const TOOLS = [
       required: ["command"],
     },
   },
+  {
+    name: "dual_brain_doctor",
+    description: "Detect installed LLM CLIs (codex, claude, dsh, gemini, grok), verify anti-recursion & lightweight headless flags, and return 3-stratum audit commands (read-only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Optional repository path to inspect (defaults to cwd)" },
+      },
+    },
+  },
 ];
 
 function send(msg) {
@@ -77,7 +89,7 @@ function handleRequest(req) {
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "dual-brain-guard", version: "1.2.1" },
+        serverInfo: { name: "dual-brain-guard", version: "1.3.0" },
       },
     });
   }
@@ -105,6 +117,16 @@ function handleRequest(req) {
     } else if (name === "dual_brain_check_commit") {
       const state = loadState(STATE_FILE);
       payload = evaluateCommitGate(state, "bash", { command: args.command || "" });
+    } else if (name === "dual_brain_doctor") {
+      if (args.repo !== undefined && (typeof args.repo !== "string" || !args.repo.trim())) {
+        return send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid params: 'repo' must be a non-empty string" },
+        });
+      }
+      const repoDir = args.repo ? path.resolve(args.repo) : process.cwd();
+      payload = runDoctor({ cwd: repoDir });
     } else {
       return send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } });
     }
