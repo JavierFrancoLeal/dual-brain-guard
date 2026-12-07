@@ -2,6 +2,8 @@
  * DeepSeek Harness (DSH) Host Adapter for Dual-Brain Guard.
  * Stores state in a private WeakMap<Agent, State> in host memory so shell/file tools cannot tamper with it.
  */
+import { randomUUID } from "node:crypto";
+
 import {
   beginTurn,
   classifyToolOutcome,
@@ -72,6 +74,8 @@ export function installDshGuard(agent, options = {}) {
       const gate = evaluateStopGate(state);
       if (gate.decision === "block") {
         (stoppingAgent || agent).steer({
+          role: "user",
+          id: randomUUID(),
           content: [{ type: "text", text: gate.reason }],
           source: { kind: "dual-brain-guard" },
         });
