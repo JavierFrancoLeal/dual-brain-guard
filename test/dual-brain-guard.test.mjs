@@ -89,7 +89,7 @@ test("4. Explicit per-turn opt-out resets cleanly on the next turn (never sticky
   assert.equal(evaluateCommitGate(st, "bash", { command: 'git commit -m "pay"' }).decision, "block");
 });
 
-test("5. CLI Hook Runner blocks unaudited git push (exit 2) and allows after audit-ok (exit 0)", () => {
+test("5. CLI Hook Runner blocks git push until an Antigravity review succeeds", () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbg-cli-"));
   const env = { DUAL_BRAIN_STATE_DIR: stateDir, DUAL_BRAIN_SESSION: "test-sess-1" };
   try {
@@ -113,19 +113,21 @@ test("5. CLI Hook Runner blocks unaudited git push (exit 2) and allows after aud
     assert.equal(p3.status, 2);
     assert.match(p3.stderr, /DUAL-BRAIN STOP GATE/);
 
-    // Record independent audit via post-tool shell CLI
-    const p4 = runCli(["post-tool"], {
+    const auditCommand = { command: 'agy --mode plan --print "audit git diff"' };
+    const pushInput = JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push origin main" } });
+    const reportAudit = (stdout) => runCli(["post-tool"], {
       env,
-      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: 'claude -p "audit git diff"' } }),
+      input: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: auditCommand,
+        tool_response: { exitCode: 0, stdout },
+      }),
     });
-    assert.equal(p4.status, 0);
 
-    // Pre-tool & stop now pass with exit 0!
-    const p5 = runCli(["pre-tool"], {
-      env,
-      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push origin main" } }),
-    });
-    assert.equal(p5.status, 0);
+    assert.equal(reportAudit("").status, 0);
+    assert.equal(runCli(["pre-tool"], { env, input: pushInput }).status, 2);
+    assert.equal(reportAudit("VERDICT: APPROVE\nThe regression exercises the failing response.").status, 0);
+    assert.equal(runCli(["pre-tool"], { env, input: pushInput }).status, 0);
     const p6 = runCli(["stop"], { env, input: JSON.stringify({}) });
     assert.equal(p6.status, 0);
   } finally {
@@ -249,4 +251,77 @@ test("10. Hardening: extended negation clauses in BYPASS_RE, destructive git/gh 
   assert.equal(isMutatingGitCommand("gh repo delete owner/repo --yes"), true);
   assert.equal(isMutatingGitCommand("git commit --dry-run -m 'check'"), false);
   assert.equal(isMutatingGitCommand("git commit --amend --dry-run"), false);
+});
+
+test("Antigravity CLI requires an affirmative review after the last edit", () => {
+  const audit = { name: "bash", arguments: { command: 'agy --mode plan --print "review diff"' } };
+  const approval = "VERDICT: APPROVE\nThe tests exercise the reported authentication error.";
+  const invalidResults = {
+    empty: { stdout: "" },
+    whitespace: { stdout: " \r\n\t" },
+    terminalFormatting: { stdout: "\x1b[0m\r\n" },
+    authentication: { stdout: "Error: You are not logged into Antigravity." },
+    stderrOnly: { stdout: "", stderr: "Error: You are not logged into Antigravity." },
+    wrapperMetadata: { stdout: "", text: approval },
+    malformedJson: { stdout: '{"status":"SUCCESS","response":' },
+    failingJson: { stdout: JSON.stringify({ status: "ERROR", response: approval }) },
+    objectOutput: { stdout: {}, stderr: "Authentication required" },
+    timeout: { output: "Agent execution terminated due to error: timeout" },
+    banner: { text: "Antigravity CLI ready" },
+    verdictOnly: { stdout: "VERDICT: APPROVE" },
+    verdictWithErrorOnly: { stdout: "VERDICT: APPROVE\nError: You are not logged into Antigravity." },
+    changesRequested: { stdout: "VERDICT: REVISE\nOne regression is missing." },
+    mixedVerdicts: { stdout: approval + "\nVERDICT: BLOCK" },
+    failedProcess: { stdout: approval, exitCode: 3 },
+  };
+
+  for (const [label, result] of Object.entries(invalidResults)) {
+    const state = createInitialState();
+    classifyToolOutcome(audit, { exitCode: 0, stdout: approval }, state);
+    assert.ok(state.lastAuditSeq > 0, "seed a prior successful review");
+    const previousAudit = state.lastAuditSeq;
+    recordMutation(state, "edit: src/core.mjs");
+
+    classifyToolOutcome(audit, { exitCode: 0, ...result }, state);
+    assert.equal(state.lastAuditSeq, previousAudit, label);
+    assert.equal(state.auditFailedCount, 1, label);
+    assert.equal(evaluateCommitGate(state, "bash", { command: "git push origin main" }).decision, "block", label);
+
+    classifyToolOutcome(audit, {
+      exitCode: 0,
+      stdout: '**VERDICT: APPROVE**\nThe test covers the diagnostic "You are not logged into Antigravity."',
+      stderr: "Warning: harmless startup advisory",
+    }, state);
+    assert.ok(state.lastAuditSeq > state.lastMutationSeq, label);
+    assert.equal(state.auditFailedCount, 0, label);
+    assert.equal(evaluateCommitGate(state, "bash", { command: "git push origin main" }).decision, "allow", label);
+  }
+});
+
+test("other shell reviewers reject empty output and retain their native review format", () => {
+  const audit = { name: "bash", arguments: { command: "codex review --uncommitted" } };
+  const state = createInitialState();
+  recordMutation(state, "edit: src/core.mjs");
+  classifyToolOutcome(audit, { exitCode: 0, stdout: "", stderr: "startup warning" }, state);
+  assert.equal(state.lastAuditSeq, 0);
+  classifyToolOutcome(audit, { exitCode: 0, stdout: "No findings. The change handles the empty response." }, state);
+  assert.ok(state.lastAuditSeq > state.lastMutationSeq);
+});
+
+test("Antigravity CLI accepts the review in a successful JSON response", () => {
+  const state = createInitialState();
+  recordMutation(state, "edit: src/core.mjs");
+  classifyToolOutcome({
+    name: "bash",
+    arguments: { command: 'DUAL_BRAIN_ORIGIN=codex agy --mode plan --output-format json -p "review diff"' },
+  }, {
+    exitCode: 0,
+    stdout: JSON.stringify({
+      status: "SUCCESS",
+      response: "VERDICT: APPROVE\nThe failing fixture covers a missing audit response.\n",
+    }),
+  }, state);
+
+  assert.ok(state.lastAuditSeq > state.lastMutationSeq);
+  assert.equal(state.lastAuditAuditor, "cli:agy");
 });

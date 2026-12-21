@@ -68,10 +68,13 @@ export const SHELL_MUTATION_RE =
 const AUDIT_CLI_NOOP_RE = /(?:^|\s)(?:--help|-h|--version|-V)\b/;
 const SHELL_BG_END_RE = /(?:^|[^>&])&\s*$/;
 const DEFAULT_AUDIT_CLI_RE =
-  /(?:^|(?:&&|\|\||[;|\n(])\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)(?:(?:nohup|time|command|\/usr\/bin\/env|env)\s+)*(?:(?:(?:\/|~\/)[^\s;&|]*\/)?(dual-brain-audit|dsh|agy|codex|claude|gemini|aider|opencode|ollama|qwen|llm))\s+([^;&|\n]+)/;
+  /(?:^|(?:&&|\|\||[;|\n(])\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)(?:(?:nohup|time|command|\/usr\/bin\/env|env)\s+)*(?:(?:(?:\/|~\/)[^\s;&|]*\/)?(dual-brain-audit|dsh|agy|codex|claude|gemini|muse|aider|opencode|ollama|qwen|llm))\s+([^;&|\n]+)/;
 
 export const AUDIT_FAILURE_TEXT_RE =
   /(?:^\s*(?:antigravity|dsh|auditor)(?::|\s+(?:edit|audit|plan|models))?\s+(?:failed\b|refused\b|requires\b|unknown\s+action\b)|(?:^|\n)status:\s*(?:error|failed|exit_[1-9]\d*)\b|(?:^|\n)VERDICT:\s*BLOCK\b)/i;
+
+const AUDIT_DIAGNOSTIC_RE =
+  /^(?:(?:error:\s*)?(?:you are not logged into antigravity\b|error getting token source\b|agent execution terminated due to error\b)|\(no response produced\))/i;
 
 export const MAX_STEERS_PER_TURN = 2;
 export const MAX_FAILED_AUDITS_FAILSAFE = 2;
@@ -102,7 +105,7 @@ export function isShellMutation(cmd) {
 
 export function isAuditFailureText(text) {
   if (!text || !String(text).trim()) return true;
-  return AUDIT_FAILURE_TEXT_RE.test(String(text));
+  return AUDIT_FAILURE_TEXT_RE.test(String(text)) || AUDIT_DIAGNOSTIC_RE.test(String(text).trim());
 }
 
 export function isRealAuditCliCommand(cmd, customAuditRe = null) {
@@ -122,6 +125,17 @@ export function isRealAuditCliCommand(cmd, customAuditRe = null) {
   }
   if (bin === "dsh") {
     return /(?:^|\s)--profile(?:=|\s+)headless\b/.test(args);
+  }
+  if (bin === "muse") {
+    // Headless read-only exec counts as an audit only with BOTH write and shell disabled,
+    // and never for informational (--list-models) or echo (non-review) modes.
+    if (/(?:^|\s)--list-models(?:\s|$)/.test(args)) return false;
+    if (/(?:^|\s)--provider(?:=|\s+)echo(?:\s|$)/.test(args)) return false;
+    return (
+      /(?:^|\s)exec\b/.test(args) &&
+      /(?:^|\s)--disable-write(?:\s|$)/.test(args) &&
+      /(?:^|\s)--disable-shell(?:\s|$)/.test(args)
+    );
   }
   if (bin === "codex") {
     if (/--approve-for-me|--dangerously-bypass-approvals-and-sandbox|workspace-write|danger-full-access/i.test(args)) {
@@ -207,21 +221,43 @@ export function recordAudit(state, auditor, { failed = false } = {}) {
   return state;
 }
 
+function normalizeAuditText(text) {
+  return text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").trim();
+}
+
+function getAuditText(result) {
+  if (typeof result === "string") return normalizeAuditText(result);
+  // An explicitly empty stdout is authoritative. Stderr and wrapper metadata are not a review.
+  const output = [result?.stdout, result?.text, result?.output, result?.value?.text, result?.value]
+    .find((value) => typeof value === "string");
+  return normalizeAuditText(output ?? "");
+}
+
+function isAgyApproval(text) {
+  if (text.startsWith("{")) {
+    try {
+      const output = JSON.parse(text);
+      if (output.status !== "SUCCESS" || typeof output.response !== "string") return false;
+      text = normalizeAuditText(output.response);
+    } catch {
+      return false;
+    }
+  }
+  const [verdict, ...findings] = text.split(/\r?\n/);
+  return /^(?:VERDICT: (?:APPROVE|PASS)|\*\*VERDICT: (?:APPROVE|PASS)\*\*)$/i.test(verdict)
+    && findings.some((line) => /\p{L}/u.test(line) && !isAuditFailureText(line))
+    && !findings.some((line) => /^\s*(?:\*\*)?VERDICT:/i.test(line));
+}
+
 export function classifyToolOutcome(exec, result, state, options = {}) {
   const toolName = String(exec?.name || "").toLowerCase();
   const args = exec?.arguments && typeof exec.arguments === "object" ? exec.arguments : {};
   const isError = isToolResultFailed(result);
-  const text =
-    typeof result === "string"
-      ? result
-      : typeof result?.text === "string"
-        ? result.text
-        : String(result?.stdout ?? result?.output ?? result?.value?.text ?? result?.value ?? "");
 
   // 1. Explicit cross-audit tool (e.g., dual_brain_record_audit, antigravity)
   if (toolName === "antigravity" || toolName === "dual_brain_record_audit") {
     const action = String(args.action || "audit").toLowerCase();
-    const failed = isError || isAuditFailureText(text);
+    const failed = isError || isAuditFailureText(getAuditText(result));
     if (action === "edit") {
       // Editing via a second brain is still a MUTATION, never an audit!
       if (!failed) recordMutation(state, `${toolName}(edit)`);
@@ -238,8 +274,10 @@ export function classifyToolOutcome(exec, result, state, options = {}) {
   if (SHELL_TOOLS.has(toolName)) {
     const cmd = extractShellCommand(toolName, args);
     if (isRealAuditCliCommand(cmd, options.auditCliRe || null)) {
-      const failed = isError || (text ? isAuditFailureText(text) : false);
-      recordAudit(state, `cli:${cmd.trim().split(/\s+/)[0]}`, { failed });
+      const text = getAuditText(result);
+      const auditor = DEFAULT_AUDIT_CLI_RE.exec(cmd)?.[1];
+      const failed = isError || (auditor === "agy" ? !isAgyApproval(text) : isAuditFailureText(text));
+      recordAudit(state, `cli:${auditor ?? cmd.trim().split(/\s+/)[0]}`, { failed });
       return state;
     }
     if (isError) return state;

@@ -128,6 +128,31 @@ export const PROVIDERS = Object.freeze({
       }),
     }),
   }),
+
+  muse: Object.freeze({
+    id: "muse",
+    displayName: "Meta Muse Code CLI",
+    family: "meta",
+    binaries: ["muse"],
+    baseFlags: ["exec"],
+    readOnlyFlags: ["--disable-write", "--disable-shell"],
+    lightweightFlags: ["--no-session-log", "--no-foreign-personal-context"],
+    instructionFiles: [".muse/AGENTS.md", "AGENTS.md"],
+    strata: Object.freeze({
+      reflex: Object.freeze({
+        label: "muse-ember-1.1 (low)",
+        flags: ["--model", "muse-ember-1.1", "--reasoning-effort", "low"],
+      }),
+      standard: Object.freeze({
+        label: "muse-ember-1.1 (high)",
+        flags: ["--model", "muse-ember-1.1", "--reasoning-effort", "high"],
+      }),
+      frontier: Object.freeze({
+        label: "muse-wonder-1.0 (high)",
+        flags: ["--model", "muse-wonder-1.0", "--reasoning-effort", "high"],
+      }),
+    }),
+  }),
 });
 
 export const PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS));

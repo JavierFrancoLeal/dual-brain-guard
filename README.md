@@ -55,6 +55,17 @@ node src/cli.mjs init
 node src/cli.mjs init --apply
 ```
 
+### Cross-review between Codex and Antigravity
+
+Run deterministic checks first. Have the editing agent hand the final diff and test results to a fresh, read-only review. In Antigravity, use the existing Codex headless read-only route. In Codex, run Antigravity in plan mode with sandboxing and an explicit timeout. Keep the evidence packet small and include the regression that failed before the fix. Use a read-only review session and give only one agent write access.
+
+```sh
+DUAL_BRAIN_ORIGIN=codex agy --mode plan --sandbox --effort medium --print-timeout 60s \
+  --print "<review prompt and final diff>"
+```
+
+Ask Antigravity to return `VERDICT: APPROVE` or `VERDICT: PASS` on a standalone first line followed by concrete findings. A revision request leaves the gate blocked. The guard validates the response in plain text or in the Antigravity JSON envelope with `status: SUCCESS`. It uses stdout when the tool exposes separate streams. Native Codex and other supported shell reviews retain their existing formats and must produce output. Review again after edits that change the audited diff.
+
 ### Declarative CLI Adapters vs. Single Shared MCP Server
 - **CLI adapters (`src/providers.mjs`):** adding a new LLM CLI (`codex`, `claude`, `dsh`, `gemini`, `grok`, etc.) takes ~25 declarative lines (read-only flags, lightweight/no-plugin flags such as `--ignore-user-config` / `--strict-mcp-config`, and 3 capability strata: `reflex` / `standard` / `frontier`).
 - **One shared MCP server (`src/mcp-server.mjs`):** no per-provider MCP adapters needed — every MCP-capable host (Antigravity, Claude Code, Codex, Cursor, Windsurf) connects to the same stdio server (`dual_brain_status`, `dual_brain_record_mutation`, `dual_brain_record_audit`, `dual_brain_check_commit`, `dual_brain_doctor`).

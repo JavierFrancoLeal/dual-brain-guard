@@ -50,6 +50,11 @@ export const PRESETS = Object.freeze({
     apiKeyEnv: "OPENROUTER_API_KEY",
     model: "deepseek/deepseek-r1",
   },
+  meta: {
+    baseUrl: "https://api.meta.ai/v1",
+    apiKeyEnv: "MODEL_API_KEY",
+    model: "muse-ember-1.1",
+  },
   ollama: {
     baseUrl: "http://127.0.0.1:11434/v1",
     apiKeyEnv: "",
